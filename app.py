@@ -4307,7 +4307,9 @@ def admin_panel():
                            stats=stats,
                            all_users=_admin_user_rows(users),
                            institutions=inst_rows,
-                           college_type_meta=COLLEGE_TYPE_META)
+                           college_type_meta=COLLEGE_TYPE_META,
+                           current_user=session.get("username"),
+                           site_admins=_site_admins())
 
 
 @app.route("/admin/users.csv")
@@ -4321,6 +4323,85 @@ def admin_users_csv():
     filename = f"myobe_users_{time.strftime('%Y-%m-%d')}.csv"
     return Response(buf.getvalue(), mimetype="text/csv",
                     headers={"Content-Disposition": f"attachment; filename={filename}"})
+
+
+@app.route("/admin/user/delete", methods=["POST"])
+@site_admin_required
+def admin_user_delete():
+    """Permanently delete an account and the personal data tied to it.
+
+    Removes the user record itself, any outstanding password-reset tokens,
+    any roster invite naming that email or accepted by that username, and
+    the user's entry in their institution's usage map.
+
+    Payment records held by Cashfree are deliberately left alone - those are
+    financial records that have to be retained - but the copy of the order
+    ids stored on the user record goes with the record.
+    """
+    data     = request.get_json() or {}
+    username = (data.get("username") or "").strip()
+    confirm  = (data.get("confirm") or "").strip()
+
+    if not username:
+        return jsonify({"error": "Username is required."}), 400
+    if confirm != username:
+        return jsonify({"error": "Confirmation text does not match the username."}), 400
+    if username == session.get("username"):
+        return jsonify({"error": "You cannot delete the account you are signed in with."}), 400
+    if _is_site_admin(username):
+        return jsonify({"error": f"'{username}' is a site admin. "
+                                 f"Remove them from SITE_ADMIN_USERS first."}), 400
+
+    users  = load_users()
+    record = users.get(username)
+    if record is None:
+        return jsonify({"error": f"User '{username}' not found."}), 404
+
+    email     = ""
+    inst_slug = ""
+    if isinstance(record, dict):
+        email     = (record.get("email") or "").strip()
+        inst_slug = (record.get("institution") or "").strip()
+
+    removed = {"username": username, "email": email,
+               "tokens": 0, "invites": 0, "institution": None}
+
+    del users[username]
+    _save_users(users)
+
+    tokens = _load_tokens()
+    dead_tokens = [t for t, v in tokens.items()
+                   if isinstance(v, dict) and v.get("username") == username]
+    if dead_tokens:
+        for t in dead_tokens:
+            tokens.pop(t, None)
+        _save_tokens(tokens)
+        removed["tokens"] = len(dead_tokens)
+
+    invites = _load_invites()
+    dead_invites = [
+        k for k, v in invites.items()
+        if isinstance(v, dict) and (
+            (email and (v.get("email") or "").strip().lower() == email.lower())
+            or v.get("accepted_username") == username)
+    ]
+    if dead_invites:
+        for k in dead_invites:
+            invites.pop(k, None)
+        _save_invites(invites)
+        removed["invites"] = len(dead_invites)
+
+    if inst_slug:
+        institutions = _load_institutions()
+        inst = institutions.get(inst_slug)
+        if isinstance(inst, dict) and username in (inst.get("usage") or {}):
+            inst["usage"].pop(username, None)
+            _save_institutions(institutions)
+            removed["institution"] = inst_slug
+
+    app.logger.info("Account deleted by site admin %s: %s",
+                    session.get("username"), username)
+    return jsonify({"ok": True, "removed": removed})
 
 
 @app.route("/admin/institution/topup", methods=["POST"])

@@ -337,7 +337,7 @@
     <div class="table-wrap">
     <table class="inst-table" id="users-table">
       <thead>
-        <tr><th>Username</th><th>Email</th><th class="num">Tokens</th><th>College type</th><th>Institution</th><th>Joined</th></tr>
+        <tr><th>Username</th><th>Email</th><th class="num">Tokens</th><th>College type</th><th>Institution</th><th>Joined</th><th style="text-align:right;">Actions</th></tr>
       </thead>
       <tbody>
         {% for u in all_users %}
@@ -352,11 +352,24 @@
             {% else %}<span class="muted-cell">-</span>{% endif %}
           </td>
           <td>{{ u.created or '-' }}</td>
+          <td>
+            <div class="row-actions">
+              {% if u.username == current_user %}
+              <span class="muted-cell">you</span>
+              {% elif u.username in site_admins %}
+              <span class="muted-cell">site admin</span>
+              {% else %}
+              <button class="btn-mini danger"
+                      onclick="deleteUser('{{ u.username | e }}', this)">Delete</button>
+              {% endif %}
+            </div>
+          </td>
         </tr>
         {% endfor %}
       </tbody>
     </table>
     </div>
+    <div id="users-msg"></div>
   </div>
 </main>
 
@@ -440,6 +453,35 @@
       showMsg('ci-msg', false, 'Network error. Try again.');
     }
     btn.disabled = false; btn.textContent = 'Create Institution';
+  }
+
+  async function deleteUser(username, btn) {
+    const warning =
+      'Permanently delete the account "' + username + '"?\n\n' +
+      'This removes the login, email, token balance, reset tokens, invites\n' +
+      'and institution usage entry. It cannot be undone.\n\n' +
+      'Type the username to confirm:';
+    const typed = prompt(warning, '');
+    if (typed === null) return;
+    if (typed !== username) {
+      showMsg('users-msg', false, 'What you typed did not match the username. Nothing was deleted.');
+      return;
+    }
+    btn.disabled = true; btn.textContent = 'Deleting...';
+    try {
+      const { ok, data } = await postJson('/admin/user/delete',
+                                          { username: username, confirm: typed });
+      if (ok) {
+        showMsg('users-msg', true, 'Deleted "' + username + '".');
+        setTimeout(() => location.reload(), 1200);
+      } else {
+        showMsg('users-msg', false, data.error || 'Could not delete the account.');
+        btn.disabled = false; btn.textContent = 'Delete';
+      }
+    } catch (_) {
+      showMsg('users-msg', false, 'Network error. Try again.');
+      btn.disabled = false; btn.textContent = 'Delete';
+    }
   }
 
   function filterUsers(q) {
