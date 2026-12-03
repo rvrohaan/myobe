@@ -76,43 +76,175 @@ POS = [
 PO_KEYS = [p[0] for p in POS]   # ["PO1", ..., "PO12"]
 
 
+# A PO key can sit behind a flattened table-column label when a PDF is
+# extracted, e.g. "Program  Outcome  PO1: To build ...". Such a prefix is
+# accepted only when it is short, label-like, and a ':' follows the key.
+_PO_LABEL_PREFIX = re.compile(r"^[A-Za-z()/&,.\-\s]{0,45}$")
+
+# A run of bare keys is the header row of a mapping grid, not a definition,
+# e.g. "PSO1  PSO2  PSO3  PSO4".
+_PO_KEY_ROW = re.compile(r"^(?:P[S]?O\s*\d+[\s,;:/|\-]*){2,}$", re.IGNORECASE)
+
+_PO_KEY = re.compile(r"(P[S]?O\s*\d+)\b([\s:.\-–\)]*)", re.IGNORECASE)
+
+_PO_MAX_CONT_LINES = 8     # safety stop: a statement is never a whole page
+_PO_MAX_CHARS      = 700
+
+# A wrapped line can carry the rest of the flattened label column in front of
+# it, e.g. "(PO)                     data science principles ...". Such a
+# fragment is short, label-like, separated by a wide gap, and carries a capital
+# or a bracket, which keeps ordinary words like "and" from being stripped.
+_PO_LABEL_GUTTER = re.compile(
+    r"^\s*([A-Za-z()/&.\-]+(?:\s[A-Za-z()/&.\-]+)*)\s{3,}(\S.*)$")
+
+_PO_WIDE_GAP = re.compile(r"\s{3,}")
+
+
+def _po_orphan(line: str) -> str:
+    """An unfinished prose line that a key on the next line may claim.
+
+    Some tables print the first line of a statement before the cell holding
+    its key, so the key arrives with nothing after it.
+    """
+    if (len(line.split()) >= 4
+            and not _PO_KEY.search(line)
+            and not line.rstrip().endswith((".", ";", "!", "?"))):
+        return line
+    return ""
+
+
+def _po_strip_gutter(raw_line: str, line: str) -> str:
+    """Drop a flattened label column from the front of a wrapped line.
+
+    Justified text also has wide gaps, so the fragment is only removed when
+    the remainder has none - in "Exhibit    professional    ethics," every
+    gap is justification and "Exhibit" is part of the sentence.
+    """
+    m = _PO_LABEL_GUTTER.match(raw_line)
+    if not m:
+        return line
+    frag, rest = m.group(1), m.group(2)
+    if len(frag) > 24 or not re.search(r"[A-Z(]", frag):
+        return line
+    if _PO_WIDE_GAP.search(rest):
+        return line
+    return rest.strip()
+
+
 def parse_pos_from_text(text: str) -> list:
     """Parse an uploaded Programme Outcome document into [{key, name, desc}, ...].
 
-    Recognises one PO (or PSO) per line, e.g.:
+    Recognises one PO (or PSO) per entry, e.g.:
         PO1: Engineering Knowledge - Apply knowledge of mathematics...
         PSO2  Domain Expertise: Demonstrate ...
         PO 10 - Communication
-    The text after the key is split into a short name and a longer description
-    on the first ':' or spaced dash; if no separator is found the whole
-    remainder becomes the name. Duplicate keys keep their first definition.
+
+    A statement may wrap over several lines, as it does in a university
+    syllabus extracted from PDF; the wrapped lines are folded back into the
+    statement. A key preceded only by a short table label on the same line
+    ("Program  Outcome  PO1: ...") still counts as a definition, while a row
+    of bare keys taken from a mapping grid does not. Where a table column
+    pushes the opening line of a statement out ahead of its own key, as in
+    "...concepts that are required / Program Specific  PSO1: / to solve
+    complex problems.", that orphaned line is taken back.
+
+    The text after the key is split into a short name and a longer
+    description on the first ':' or spaced dash, or where the key line holds
+    only a short title and the body follows underneath. Duplicate keys keep
+    their first definition.
     """
     if not text:
         return []
 
-    pos  = []
-    seen = set()
+    entries = []      # [[key, statement, cont_count, first_line_len], ...]
+    current = None
+    orphan  = ""      # last prose line that belonged to no statement
+    blanks  = 0
+
     for raw_line in text.replace("\r\n", "\n").split("\n"):
         line = raw_line.strip().lstrip("|").strip()
-        line = re.sub(r"^[\-\*•\.\)\s]+", "", line)   # leading bullets/numbering noise
-        m = re.match(r"^(P[S]?O\s*\d+)\b[\s:.\-–\)]*(.*)$", line, re.IGNORECASE)
-        if not m:
+        line = re.sub(r"^[\-\*•\.\)\s]+", "", line)   # bullets/numbering noise
+
+        if not line:
+            # One blank line inside a table cell is normal; it only closes a
+            # statement that has already reached the end of a sentence.
+            blanks += 1
+            if current is None or blanks > 1 or \
+                    current[1].rstrip().endswith((".", ";", "!", "?")):
+                current = None
+                orphan = ""
             continue
-        key = re.sub(r"\s+", "", m.group(1)).upper()
+        blanks = 0
+
+        m = _PO_KEY.search(line)
+        is_def = False
+        if m:
+            prefix = line[:m.start()]
+            if not prefix.strip():
+                is_def = True
+            elif ":" in m.group(2) and _PO_LABEL_PREFIX.match(prefix):
+                is_def = True
+            if is_def and _PO_KEY_ROW.match(line[m.start():]):
+                is_def = False        # mapping-grid header row, not a definition
+                current = None
+
+        if is_def:
+            rest = line[m.end():].strip().strip("|").strip()
+            # The statement may have opened on the line above its own key,
+            # either entirely ("PSO1:" alone) or with the tail beside the key
+            # ("PSO6:   qualify for employment, ..."), which a lower-case
+            # opening gives away.
+            if orphan and (not rest or re.match(r"^[a-z]", rest)):
+                rest = (orphan + " " + rest).strip()
+            entries.append([re.sub(r"\s+", "", m.group(1)).upper(),
+                            rest, 0, len(rest)])
+            current = entries[-1]
+            orphan = ""
+            continue
+
+        if current is None:
+            orphan = _po_orphan(line)   # the next key may claim it
+            continue
+
+        stmt = current[1]
+        if current[2] >= _PO_MAX_CONT_LINES or len(stmt) >= _PO_MAX_CHARS:
+            current = None
+            continue
+        line = _po_strip_gutter(raw_line, line)
+        # A wrapped line either continues an unfinished sentence or opens in
+        # lower case. Anything else is the next heading, so the statement ends.
+        opens_lower  = bool(re.match(r"^[a-z0-9(\[]", line))
+        mid_sentence = not stmt.rstrip().endswith((".", ";", "!", "?"))
+        if stmt and not (opens_lower or mid_sentence):
+            current = None
+            orphan = _po_orphan(line)  # this line may open the next statement
+            continue
+        current[1] = stmt + line if stmt.endswith("-") else (stmt + " " + line).strip()
+        current[2] += 1
+
+    pos  = []
+    seen = set()
+    for key, stmt, _count, first_len in entries:
         if key in seen:
             continue
-        rest = m.group(2).strip().strip("|").strip()
+        stmt = re.sub(r"\s{2,}", " ", stmt).strip()
         # Split name / description on the first ':' or spaced dash. A bare
         # hyphen without surrounding spaces is kept (e.g. "Life-long Learning").
-        parts = re.split(r"\s*:\s*|\s+[–\-]\s+", rest, maxsplit=1)
+        parts = re.split(r"\s*:\s*|\s+[–\-]\s+", stmt, maxsplit=1)
         name  = parts[0].strip()
         desc  = parts[1].strip() if len(parts) > 1 else ""
+        if len(parts) == 1 and 0 < first_len <= 60 and len(stmt) > first_len:
+            # "PO1: Advanced Commerce Knowledge" with the body underneath:
+            # the key line is the title, everything folded in is the body.
+            head = stmt[:first_len].strip()
+            if not head.endswith((".", ";", "!", "?")):
+                name, desc = head, stmt[first_len:].strip()
         if not name and desc:
             name, desc = desc, ""
         if not name:
             continue
         seen.add(key)
-        pos.append({"key": key, "name": name[:120], "desc": desc})
+        pos.append({"key": key, "name": name[:300], "desc": desc})
     return pos
 
 
@@ -318,6 +450,123 @@ POS_BY_TYPE = {
          "1=Attends workshops; 2=Self-directed upskilling; 3=Leads learning culture in organisation."),
     ],
 
+    "commerce": [
+        ("PO1",  "Commerce & Business Knowledge",
+         "Apply core concepts of commerce, trade, business organisation, and economic environment to business situations. "
+         "1=Recalls concepts; 2=Applies to business cases; 3=Integrates across functions for complex decisions."),
+        ("PO2",  "Accounting & Financial Reporting",
+         "Prepare, analyse, and interpret financial statements in accordance with applicable accounting standards. "
+         "1=Records transactions; 2=Prepares final accounts; 3=Analyses and reports on complex entities."),
+        ("PO3",  "Taxation & Regulatory Compliance",
+         "Compute tax liability and apply direct and indirect tax provisions, GST, and statutory filing requirements. "
+         "1=Knows provisions; 2=Computes liability for standard cases; 3=Advises on planning and complex compliance."),
+        ("PO4",  "Business Analysis & Problem Solving",
+         "Identify business problems, evaluate alternatives, and recommend evidence-based solutions. "
+         "1=Identifies issues; 2=Analyses and recommends; 3=Designs solutions under uncertainty."),
+        ("PO5",  "Quantitative & Statistical Skills",
+         "Apply business mathematics, statistics, and cost techniques to interpret data and support decisions. "
+         "1=Performs basic computation; 2=Applies techniques to data sets; 3=Draws strategic inferences from analysis."),
+        ("PO6",  "Business Communication",
+         "Communicate commercial information effectively through correspondence, reports, and presentations. "
+         "1=Basic correspondence; 2=Clear business reports; 3=Persuasive professional communication."),
+        ("PO7",  "Business Law & Ethics",
+         "Apply provisions of business, company, and contract law and uphold ethical and governance standards. "
+         "1=Aware of statutes; 2=Applies law to given facts; 3=Advises on disputes and ethical dilemmas."),
+        ("PO8",  "Digital & Computerised Accounting",
+         "Use accounting software, spreadsheets, and digital platforms for recording, analysis, and reporting. "
+         "1=Operates standard tools; 2=Maintains computerised books; 3=Automates and audits digital processes."),
+        ("PO9",  "Entrepreneurship & Enterprise Skills",
+         "Evaluate business opportunities, prepare project reports, and understand sources of enterprise finance. "
+         "1=Understands enterprise basics; 2=Prepares a project report; 3=Plans and appraises a viable venture."),
+        ("PO10", "Teamwork & Professional Conduct",
+         "Work responsibly in teams and organisations, demonstrating professional discipline and accountability. "
+         "1=Participates; 2=Contributes and coordinates; 3=Leads teams to defined outcomes."),
+        ("PO11", "Research & Project Skills",
+         "Conduct a guided business enquiry, collect and interpret data, and present findings in a structured report. "
+         "1=Reviews sources; 2=Conducts guided study; 3=Designs and completes independent project work."),
+        ("PO12", "Life-long Learning & Employability",
+         "Pursue continuous learning, professional certification, and adapt to evolving commercial practice. "
+         "1=Attends programmes; 2=Self-directed upskilling; 3=Builds sustained professional development."),
+    ],
+
+    "bba": [
+        ("PO1",  "Management Foundations",
+         "Apply principles of management, organisational behaviour, and business environment to organisational contexts. "
+         "1=Recalls principles; 2=Applies to cases; 3=Synthesises across contexts for complex decisions."),
+        ("PO2",  "Functional Area Knowledge",
+         "Apply knowledge of marketing, finance, human resources, and operations to functional business problems. "
+         "1=Knows functional concepts; 2=Applies within a function; 3=Integrates across functions."),
+        ("PO3",  "Business Problem Solving & Decision Making",
+         "Analyse business situations, evaluate alternatives, and arrive at justified managerial decisions. "
+         "1=Identifies problems; 2=Analyses and recommends; 3=Decides under conflicting constraints."),
+        ("PO4",  "Quantitative & Analytical Skills",
+         "Apply statistics, business mathematics, and data interpretation to support managerial decisions. "
+         "1=Performs computation; 2=Analyses data sets; 3=Derives strategic insight from analysis."),
+        ("PO5",  "Business Communication & Presentation",
+         "Communicate business ideas clearly in written, oral, and digital form to varied audiences. "
+         "1=Basic communication; 2=Structured reports and presentations; 3=Persuasive stakeholder communication."),
+        ("PO6",  "Leadership & Team Behaviour",
+         "Work and lead in teams, manage interpersonal relations, and motivate others towards shared goals. "
+         "1=Understands team roles; 2=Contributes and coordinates; 3=Leads diverse teams effectively."),
+        ("PO7",  "Business Ethics & Governance",
+         "Apply ethical reasoning, corporate governance norms, and social responsibility to business conduct. "
+         "1=Aware of codes; 2=Applies in business scenarios; 3=Resolves ethical dilemmas and advocates standards."),
+        ("PO8",  "Entrepreneurship & Innovation",
+         "Identify opportunities, develop business models, and plan new ventures or product initiatives. "
+         "1=Understands entrepreneurship; 2=Develops a business plan; 3=Appraises and launches a venture."),
+        ("PO9",  "Digital Business & Information Systems",
+         "Use digital tools, information systems, and analytics platforms for business operations and insight. "
+         "1=Uses standard tools; 2=Applies systems to processes; 3=Designs digital process improvement."),
+        ("PO10", "Economic & Legal Environment",
+         "Analyse the economic, legal, and regulatory environment within which business organisations operate. "
+         "1=Aware of environment; 2=Analyses policy impact; 3=Anticipates and plans for regulatory change."),
+        ("PO11", "Research & Field Study Skills",
+         "Conduct business research and field studies, apply methodology, and present actionable findings. "
+         "1=Reviews literature; 2=Conducts guided research; 3=Designs and completes independent study."),
+        ("PO12", "Life-long Learning & Career Readiness",
+         "Adapt to changing business contexts, pursue continuous learning, and build professional competence. "
+         "1=Attends workshops; 2=Self-directed upskilling; 3=Sustains long-term professional growth."),
+    ],
+
+    "bca": [
+        ("PO1",  "Computing Knowledge",
+         "Apply knowledge of computing fundamentals, mathematics, and programming concepts to computational problems. "
+         "1=Recalls concepts; 2=Applies to standard problems; 3=Applies to complex, unfamiliar problems."),
+        ("PO2",  "Problem Analysis & Algorithmic Thinking",
+         "Analyse a computational problem, design an algorithm, and reason about its correctness and efficiency. "
+         "1=Traces given algorithms; 2=Designs algorithms for stated problems; 3=Evaluates and optimises complexity."),
+        ("PO3",  "Software Design & Development",
+         "Design, implement, test, and document software solutions using appropriate programming paradigms. "
+         "1=Writes small programs; 2=Builds modular applications; 3=Designs and tests complete systems."),
+        ("PO4",  "Database & Information Management",
+         "Design and query relational databases and manage data integrity, security, and transactions. "
+         "1=Writes basic queries; 2=Designs normalised schemas; 3=Optimises and administers databases."),
+        ("PO5",  "Web & Application Development",
+         "Develop web and mobile applications using current frameworks, standards, and user interface practices. "
+         "1=Builds static pages; 2=Develops dynamic applications; 3=Delivers deployed, responsive applications."),
+        ("PO6",  "Networking & Operating Systems",
+         "Apply concepts of computer networks, operating systems, and system administration to computing environments. "
+         "1=Understands concepts; 2=Configures standard setups; 3=Diagnoses and secures complex environments."),
+        ("PO7",  "Modern Tool & Platform Usage",
+         "Select and use contemporary development tools, environments, and cloud platforms productively. "
+         "1=Uses prescribed tools; 2=Selects suitable tools; 3=Integrates toolchains for delivery."),
+        ("PO8",  "Project Management & Teamwork",
+         "Plan, execute, and deliver computing projects collaboratively, managing scope, time, and documentation. "
+         "1=Completes assigned tasks; 2=Coordinates a team module; 3=Leads project delivery end to end."),
+        ("PO9",  "Professional Ethics & Cyber Law",
+         "Apply professional ethics, data privacy norms, intellectual property, and cyber law to computing practice. "
+         "1=Aware of norms; 2=Applies in practice; 3=Advises on compliance and ethical dilemmas."),
+        ("PO10", "Communication & Documentation",
+         "Communicate technical content effectively through documentation, reports, and presentations. "
+         "1=Basic documentation; 2=Clear technical reports; 3=Presents to technical and non-technical audiences."),
+        ("PO11", "Research, Innovation & Emerging Technologies",
+         "Investigate emerging technologies and apply enquiry to develop innovative computing solutions. "
+         "1=Reads and summarises; 2=Prototypes with new technology; 3=Designs and evaluates novel solutions."),
+        ("PO12", "Life-long Learning & Professional Development",
+         "Engage in continuous self-learning to keep pace with rapid change in computing and allied fields. "
+         "1=Follows guided learning; 2=Self-directed upskilling; 3=Sustains independent professional growth."),
+    ],
+
     "architecture": [
         ("PO1",  "Design Thinking & Creativity",
          "Generate, develop, and communicate innovative architectural design concepts for diverse programmes and contexts. "
@@ -483,6 +732,9 @@ COLLEGE_TYPE_META = {
     "law":           {"label": "Law",                    "accreditation": "BCI",        "short": "Law"},
     "pharmacy":      {"label": "Pharmacy",               "accreditation": "PCI",        "short": "Pharm"},
     "management":    {"label": "Management",             "accreditation": "AICTE/AACSB","short": "Mgmt"},
+    "commerce":      {"label": "Commerce (B.Com)",      "accreditation": "UGC/NAAC",   "short": "Com"},
+    "bba":           {"label": "BBA / Business Admin",  "accreditation": "UGC/NAAC",   "short": "BBA"},
+    "bca":           {"label": "BCA / Computer Appl.",  "accreditation": "UGC/NAAC",   "short": "BCA"},
     "architecture":  {"label": "Architecture & Planning","accreditation": "COA",        "short": "Arch"},
     "agriculture":   {"label": "Agriculture & Allied",   "accreditation": "ICAR/ICAR",  "short": "Agri"},
     "nursing":       {"label": "Nursing",                "accreditation": "INC",        "short": "Nurse"},
@@ -584,9 +836,11 @@ def parse_course_header(text: str) -> tuple[str, str]:
     """
     for line in text.split('\n'):
         s = line.strip().lstrip('#').strip()
-        # Match CODE: Title [optional semester tag]
+        # Match CODE: Title [optional semester tag]. The lookaheads allow the
+        # hyphen so a code like "DS-503" or "FMAC-MJ-701", whose digits all sit
+        # behind a hyphen, is still recognised.
         m = re.match(
-            r'((?=[A-Z0-9]*[A-Z])(?=[A-Z0-9]*\d)[A-Z0-9\-]{4,20})\s*:\s*(.+?)(?:\s*\[Semester\s*\d+\])?\s*$',
+            r'((?=[A-Z0-9\-]*[A-Z])(?=[A-Z0-9\-]*\d)[A-Z0-9\-]{4,20})\s*:\s*(.+?)(?:\s*\[Semester\s*\d+\])?\s*$',
             s
         )
         if m:
@@ -795,7 +1049,8 @@ def active_pos(rows: list[dict], all_pos=None) -> list[str]:
 
 # ── Save: TXT ─────────────────────────────────────────────────────────────────
 
-def save_txt(rows: list[dict], course_code: str, course_title: str, output_path: str, title: str = "CO-PO Mapping Table"):
+def save_txt(rows: list[dict], course_code: str, course_title: str, output_path: str,
+             title: str = "CO-PO Mapping Table", pos_meta: list | None = None):
     pos = active_pos(rows)
     col = 8
     co_w = 6
@@ -821,8 +1076,13 @@ def save_txt(rows: list[dict], course_code: str, course_title: str, output_path:
     lines.append("")
     lines.append(mapping_summary(rows))
     lines.append("")
-    lines.append("PO Descriptions:")
-    for key, name, _ in POS:
+    # Describe the POs actually in use. pos_meta carries the configured list
+    # (college-type framework, or the institution's own uploaded PO/PSO set);
+    # the engineering POS list is only a fallback for legacy callers.
+    meta = pos_meta if pos_meta else POS
+    has_pso = any(str(k).upper().startswith("PSO") for k, *_ in meta)
+    lines.append("PO / PSO Descriptions:" if has_pso else "PO Descriptions:")
+    for key, name, *_rest in meta:
         if key in pos:
             lines.append(f"  {key}: {name}")
 

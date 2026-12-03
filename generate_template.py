@@ -907,6 +907,15 @@ def build_docx(header, slots, output_path):
 # ---------------------------------------------------------------------------
 
 _UNICODE_MAP = str.maketrans({
+    # Commerce / legal symbols that are not latin-1 representable.
+    '₹': 'Rs.',  # rupee sign
+    '€': 'EUR',  # euro sign
+    '™': '(TM)',
+    '≈': '~',    # almost equal
+    '≠': '!=',   # not equal
+    '−': '-',    # minus sign
+    '′': "'",    # prime
+    '″': '"',    # double prime
     '—': '--', '–': '-', '‘': "'", '’': "'",
     '“': '"', '”': '"', '…': '...', '•': '-',
     ' ': ' ', '→': '->', '≤': '<=', '≥': '>=',

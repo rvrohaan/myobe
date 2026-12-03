@@ -39,6 +39,7 @@ from generate_qbank import (
     _normalize_qblock, _normalize_assignment_block, _normalize_quiz_block,
     _normalize_lab_block,
     is_lab_course,
+    resolve_discipline_type as qb_resolve_discipline_type,
     count_co_questions, count_co_lab,
     save_txt as qb_save_txt,
     save_docx as qb_save_docx,
@@ -195,9 +196,30 @@ _COLLEGE_CONTEXTS = {
     "management": {
         "type": "Management", "discipline": "management / business",
         "accreditation": "AICTE/NAAC",
-        "professional": "manager / business professional", "program": "BBA / MBA",
+        "professional": "manager / business professional", "program": "MBA / PGDM",
         "outcomes_term": "Programme Outcomes (POs)",
         "body": "AICTE", "framework": "OBE/AICTE",
+    },
+    "commerce": {
+        "type": "Commerce", "discipline": "commerce / accounting",
+        "accreditation": "UGC/NAAC",
+        "professional": "accountant / commerce graduate", "program": "B.Com / M.Com",
+        "outcomes_term": "Programme Outcomes (POs)",
+        "body": "UGC", "framework": "OBE/NAAC",
+    },
+    "bba": {
+        "type": "Business Administration", "discipline": "business administration",
+        "accreditation": "UGC/NAAC",
+        "professional": "business administrator", "program": "BBA / BBM",
+        "outcomes_term": "Programme Outcomes (POs)",
+        "body": "UGC", "framework": "OBE/NAAC",
+    },
+    "bca": {
+        "type": "Computer Application", "discipline": "computer applications",
+        "accreditation": "UGC/NAAC",
+        "professional": "software / IT professional", "program": "BCA / MCA",
+        "outcomes_term": "Programme Outcomes (POs)",
+        "body": "UGC", "framework": "OBE/NAAC",
     },
     "architecture": {
         "type": "Architecture & Planning", "discipline": "architecture",
@@ -1326,6 +1348,12 @@ def export_qbank_cos():
 def generate_qbank_route():
     store = _get_store()
     courses = store.get("courses", {})
+    # Read here, not inside event_stream(): the request context (and therefore
+    # the session) is gone by the time the streaming generator runs. The branch
+    # matters: a B.Sc. in Data Science is examined like a computing programme,
+    # not like a general science subject.
+    college_type = qb_resolve_discipline_type(
+        session.get("college_type", "engineering"), session.get("branch"))
 
     code             = request.args.get("code", "").strip().upper()
     selected_cos_raw = request.args.get("selected_cos", "").strip()   # "1,2,3" or ""
@@ -1439,6 +1467,7 @@ def generate_qbank_route():
                     etext = generate_lab_experiments_for_unit(
                         client, unit_label, unit_title, unit_cos,
                         code, info["title"], info["text"], n_exp=n_exp,
+                        college_type=college_type,
                     )
                     etext = _normalize_lab_block(etext, unit="")
                     if etext.strip():
@@ -1487,6 +1516,7 @@ def generate_qbank_route():
                 qtext = generate_questions_for_unit(
                     client, unit_label, unit_title, unit_cos,
                     code, info["title"], info["text"], n2=n2, n5=n5, n10=n10,
+                    college_type=college_type,
                 )
                 qtext = _normalize_qblock(qtext, unit="")
                 if qtext.strip():
@@ -1499,6 +1529,7 @@ def generate_qbank_route():
                     atext = generate_assignments_for_unit(
                         client, unit_label, unit_title, unit_cos,
                         code, info["title"], info["text"], n_assign=n_assign,
+                        college_type=college_type,
                     )
                     atext = _normalize_assignment_block(atext)
                     if atext.strip():
@@ -1511,6 +1542,7 @@ def generate_qbank_route():
                     qztext = generate_quiz_for_unit(
                         client, unit_label, unit_title, unit_cos,
                         code, info["title"], info["text"], n_quiz=n_quiz,
+                        college_type=college_type,
                     )
                     qztext = _normalize_quiz_block(qztext)
                     if qztext.strip():
@@ -3443,12 +3475,16 @@ def export_po_mapping():
     has_pso = any(k.upper().startswith("PSO") for k, *_ in configured_pos)
     map_title_base = "CO-PO-PSO Mapping Table" if has_pso else "CO-PO Mapping Table"
     map_title_docx = map_title_base.replace("CO-PO", "CO - PO")
+    # The TXT export lists the PO wording underneath the grid - give it the
+    # POs actually in force, not the engineering defaults.
+    pos_meta = configured_pos or _get_standard_pos()
 
     tmp = tempfile.NamedTemporaryFile(delete=False, suffix=suffix)
     tmp.close()
     try:
         if fmt == "txt":
-            po_save_txt(rows, course_code, course_title, tmp.name, title=map_title_base)
+            po_save_txt(rows, course_code, course_title, tmp.name, title=map_title_base,
+                        pos_meta=pos_meta)
         elif fmt == "docx":
             po_save_docx(rows, course_code, course_title, tmp.name, title=map_title_docx)
         elif fmt == "pdf":
@@ -6503,7 +6539,11 @@ def generate_module1_report():
         co_tally=co_tally, bloom_summary=bloom_summary,
         analytics=analytics, ai=ai_data, sample_paper=sample_paper,
         code=code, title=title, semester=semester, is_lab=is_lab,
-        taxonomy_grid=taxonomy_grid, pos=_get_standard_pos(),
+        taxonomy_grid=taxonomy_grid,
+        # Section 10 scores question quality against the POs. Prefer the POs
+        # this session actually configured (an institution's own PO/PSO set,
+        # uploaded in Module 4) over the generic college-type framework.
+        pos=store.get("pomap_pos") or _get_standard_pos(),
     )
 
     tmp = tempfile.NamedTemporaryFile(delete=False, suffix=suffix)

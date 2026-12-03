@@ -588,6 +588,15 @@ def build_lab_viva_paper(selected, data, cfg):
 # ---------------------------------------------------------------------------
 
 _UNICODE_SUBS = str.maketrans({
+    # Commerce / legal symbols that are not latin-1 representable.
+    '₹': 'Rs.',  # rupee sign
+    '€': 'EUR',  # euro sign
+    '™': '(TM)',
+    '≈': '~',    # almost equal
+    '≠': '!=',   # not equal
+    '−': '-',    # minus sign
+    '′': "'",    # prime
+    '″': '"',    # double prime
     # dashes
     '\u2014': '--', '\u2013': '-', '\u2015': '-',
     # quotes

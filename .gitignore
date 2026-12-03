@@ -58,3 +58,5 @@ cmds.txt
 
 *.docx
 *.pdf
+# Demo material sliced from customer syllabi (local only, large)
+demo/

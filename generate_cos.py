@@ -9,6 +9,33 @@ if sys.stdout.encoding != 'utf-8':
     sys.stdout.reconfigure(encoding='utf-8', errors='replace')
 
 
+# Word ships its PDFs with typographic ligatures as single glyphs and with
+# Symbol/Wingdings bullets in the Unicode private-use area. Left alone they
+# travel all the way into generated COs, question banks and exported PDFs as
+# "ﬁnance", "eƯective" or a stray box, so they are folded back to ASCII at the
+# point of extraction. U+01AF is not a real letter here: in these files it is
+# how the "ff" ligature comes out of a mis-encoded font.
+_PDF_GLYPH_FIXES = {
+    "ﬀ": "ff", "ﬁ": "fi", "ﬂ": "fl", "ﬃ": "ffi",
+    "ﬄ": "ffl", "ﬅ": "st", "ﬆ": "st",
+    "Ư": "ff", "ư": "ff",
+    "": "- ", "": "- ", "": "X", "": "X",
+    "": "- ", "": "- ", "": "- ",
+    " ": " ", "​": "", "﻿": "",
+}
+_PDF_GLYPH_RE = re.compile("|".join(map(re.escape, _PDF_GLYPH_FIXES)))
+
+
+def normalize_pdf_text(text: str) -> str:
+    """Fold PDF font artefacts back to plain text. Safe to call twice."""
+    if not text:
+        return text
+    text = _PDF_GLYPH_RE.sub(lambda m: _PDF_GLYPH_FIXES[m.group(0)], text)
+    # Anything left in the private-use area has no readable meaning; a space
+    # keeps word boundaries intact where a bullet or tick used to be.
+    return re.sub(r"[-]", " ", text)
+
+
 def extract_pdf(path):
     try:
         import fitz
@@ -20,7 +47,7 @@ def extract_pdf(path):
                     text.append(t)
         result = "\n".join(text)
         if result.strip():
-            return result
+            return normalize_pdf_text(result)
     except Exception:
         pass
 
@@ -34,7 +61,7 @@ def extract_pdf(path):
                     text.append(t)
             except Exception:
                 continue
-    return "\n".join(text)
+    return normalize_pdf_text("\n".join(text))
 
 
 def extract_docx(path):
@@ -119,10 +146,17 @@ def split_into_courses(full_text):
     courses = {}
 
     # Match any alphanumeric code (4-20 chars) that has at least one letter
-    # AND at least one digit — prevents false matches on pure words like "MARKS"
+    # AND at least one digit — prevents false matches on pure words like "MARKS".
+    # The lookaheads must allow the hyphen the code itself allows, or they stop
+    # at the first one: "DS-503" and "FMAC-MJ-701" keep every digit behind a
+    # hyphen, so [A-Z0-9]* could never reach one and the code was missed.
+    # Some universities number courses without any letter at all ("Course Code
+    # 303", "601-01"); the "Course Code" anchor is specific enough to accept a
+    # bare numeric code as a second alternative.
     pattern = re.compile(
         r'Course Code\s*:?\s*'           # anchor: "Course Code" with optional colon
-        r'((?=[A-Z0-9]*[A-Z])(?=[A-Z0-9]*\d)[A-Z0-9\-]{4,20})'  # code itself
+        r'((?=[A-Z0-9\-]*[A-Z])(?=[A-Z0-9\-]*\d)[A-Z0-9\-]{4,20}'   # code itself
+        r'|\d{3,6}(?:-\d{1,3})?)'        # or a purely numeric code
     )
     matches = list(pattern.finditer(full_text))
 
@@ -152,13 +186,32 @@ def split_into_courses(full_text):
         # Extract semester
         semester = extract_semester(window)
 
-        # Strategy 1: explicit "Course Title:" label (Format B)
+        # Strategy 1: explicit "Course Title" label. Format B prints it above
+        # the code with a colon; a table layout prints it a row or two below
+        # with no colon, and sometimes puts the value on the next line. Take
+        # whichever label sits nearest the code so neither layout steals the
+        # neighbouring course's title.
         title = None
-        for line in reversed(window):
-            m = re.match(r'Course Title\s*:\s*(.+)', line.strip())
-            if m:
-                title = m.group(1).strip()
-                break
+        lo = max(0, line_num - 10)
+        look = lines[lo: line_num + 12]
+        best = None
+        for i, line in enumerate(look):
+            m = re.match(r'Course\s+Title\s*:?\s*(.*)$', line.strip(), re.IGNORECASE)
+            if not m:
+                continue
+            val = m.group(1).strip()
+            if not val:                       # value wrapped onto the next line
+                for nxt in look[i + 1:i + 3]:
+                    if nxt.strip():
+                        val = nxt.strip()
+                        break
+            if not val:
+                continue
+            dist = abs((lo + i) - line_num)
+            if best is None or dist < best[0]:
+                best = (dist, val)
+        if best:
+            title = best[1]
 
         # Strategy 2: last ALL-CAPS line before Course Code (Format A)
         if not title:
@@ -178,7 +231,17 @@ def split_into_courses(full_text):
         end = matches[idx + 1].start() if idx + 1 < len(matches) else len(full_text)
         content = full_text[start:end].strip()
 
-        courses[code] = {
+        # Universities do reuse a code across two papers (VNSGU's M.Sc. has two
+        # courses numbered 305). Keep both rather than letting the second one
+        # silently overwrite the first.
+        key = code
+        if key in courses:
+            n = 2
+            while f"{code} ({n})" in courses:
+                n += 1
+            key = f"{code} ({n})"
+
+        courses[key] = {
             "title":   title[:100],
             "semester": semester,
             "text":    content,
@@ -207,7 +270,7 @@ _CO_PREFIXES = [
     "Learners will be able to",
     "Students will demonstrate the ability to",
     "Upon completion, students will be able to",
-    "Students will be capable of",
+    "Students will have the ability to",
 ]
 
 
@@ -239,6 +302,8 @@ Internal rules (never mention these):
     Level 4 - Analyze:    Differentiate, Organize, Attribute
     Level 5 - Evaluate:   Check, Critique
     Level 6 - Create:     Generate, Plan, Produce
+- Write the chosen verb in lower case: it continues the prefix sentence, so the
+  CO must read "The students will be able to recall ...", never "... to Recall ..."
 - Never use vague verbs like: know, learn, understand deeply, appreciate, study, be aware of
 - Assign each CO exactly one Knowledge Dimension:
     Factual        — facts, terminology, specific details

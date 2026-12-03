@@ -387,12 +387,23 @@ def build_unit_plan(client, cos, course_text):
 # Question generation  (per unit, COs shown as tags on each question)
 # ---------------------------------------------------------------------------
 
-# CEP and SDG criteria are embedded here as internal design constraints only.
-# They never appear in the generated questions or output documents.
-_CEP_SDG_RULES = """\
-Mandatory internal design criteria — apply rigorously but NEVER mention, label, \
-reference, or allude to any of the following in the output:
+# Internal design criteria, selected by the college's discipline. These shape
+# question style only - they never appear in the generated questions or output.
 
+_QUALITY_RULES = """\
+QUALITY RULES
+   * Each question is self-contained and unambiguous.
+   * No sub-questions, hints, model answers, or annotations beyond what is \
+explicitly required by the format below.
+   * Do NOT reference Bloom's taxonomy, NBA, NAAC, CEP, SDG, OBE, or any \
+accreditation framework anywhere in the questions."""
+
+_RULES_HEADER = """\
+Mandatory internal design criteria - apply rigorously but NEVER mention, label, \
+reference, or allude to any of the following in the output:
+"""
+
+_RULES_ENGINEERING = _RULES_HEADER + """
 1. COMPLEX ENGINEERING PROBLEMS
    * Frame 5-mark and 10-mark questions around authentic scenarios that involve \
 multiple interacting variables: cost vs performance, safety vs throughput, \
@@ -410,13 +421,219 @@ adaptation, equitable access, long-term economic viability, or social impact.
    * Do NOT use the words "sustainable", "SDG", "green", "UN goals", or any \
 framework name. Embed the dimension as part of the engineering scenario.
 
-3. QUALITY RULES
-   * Each question is self-contained and unambiguous.
-   * No sub-questions, hints, model answers, or annotations beyond what is \
-explicitly required by the format below.
-   * Do NOT reference Bloom's taxonomy, NBA, CEP, SDG, OBE, or any \
-accreditation framework anywhere in the questions.\
-"""
+3. """ + _QUALITY_RULES
+
+_RULES_COMMERCE = _RULES_HEADER + """
+1. APPLIED BUSINESS PROBLEMS
+   * Frame 5-mark and 10-mark questions around authentic business situations: a \
+firm's financial position, a tax or compliance decision, a costing or pricing \
+choice, a staffing or market-entry question, or conflicting stakeholder interests.
+   * Where the subject is quantitative - accountancy, cost and management \
+accounting, business statistics, business mathematics, taxation, finance - the \
+5-mark and 10-mark questions MUST state concrete figures and require the student \
+to compute and show workings. Do NOT replace numerical problems with descriptive \
+essay questions.
+   * For 10-mark questions give a short case context, then ask the student to \
+compute, analyse, interpret, or advise.
+
+2. RESPONSIBLE BUSINESS CONTEXT
+   * Where the subject matter allows, embed governance, ethical conduct, \
+regulatory compliance, consumer or employee interest, or long-term financial \
+prudence as part of the business scenario.
+   * Do NOT use the words "sustainable", "SDG", "CSR framework", or any \
+framework name. Embed the dimension in the scenario itself.
+
+3. STATUTORY AND NUMERICAL ACCURACY
+   * Refer to a specific Act, section, tax rate, or accounting standard ONLY \
+where the syllabus content provided names it. Never invent section numbers, \
+rates, standard numbers, or due dates.
+   * Figures used in numerical problems must be internally consistent and \
+solvable from the data given.
+
+4. """ + _QUALITY_RULES
+
+_RULES_COMPUTING = _RULES_HEADER + """
+1. APPLIED COMPUTING PROBLEMS
+   * Frame 5-mark and 10-mark questions around realistic computing tasks: \
+designing a schema, writing or tracing an algorithm, correcting a given code \
+fragment, choosing a data structure under stated constraints, or designing a \
+module, query, or interface.
+   * Where the syllabus covers programming, databases, data structures, or \
+algorithms, the 5-mark and 10-mark questions MUST require the student to write, \
+trace, correct, or analyse concrete code, queries, or algorithms - not merely \
+describe them in words.
+   * For 10-mark questions give a short requirement or scenario, then ask the \
+student to design, implement, optimise, or evaluate.
+
+2. QUALITY AND RESPONSIBILITY CONTEXT
+   * Where the subject matter allows, embed correctness, efficiency, security, \
+data privacy, accessibility, or maintainability as a stated constraint within \
+the task.
+   * Do NOT name any framework, standards body, or accreditation term. Embed \
+the dimension in the task itself.
+
+3. TECHNICAL ACCURACY
+   * Use only the languages, tools, and syntax that the syllabus content \
+provided indicates. Never invent library names, function signatures, or \
+version-specific behaviour.
+
+4. """ + _QUALITY_RULES
+
+_RULES_HEALTH = _RULES_HEADER + """
+1. APPLIED CLINICAL PROBLEMS
+   * Frame 5-mark and 10-mark questions around authentic clinical or \
+professional situations: a presenting case, a management decision, a dosage or \
+formulation choice, an infection-control or patient-safety judgement, or \
+competing priorities under resource constraints.
+   * For 10-mark questions give a brief case vignette, then ask the student to \
+assess, justify a plan of management, or evaluate alternatives.
+
+2. PATIENT AND COMMUNITY CONTEXT
+   * Where the subject matter allows, embed patient safety, informed consent, \
+confidentiality, equitable access, or public health impact within the scenario.
+   * Do NOT name any framework or accreditation term. Embed the dimension in \
+the scenario itself.
+
+3. CLINICAL ACCURACY
+   * Confine all clinical detail, drug names, and dosages to what the syllabus \
+content provided supports. Never invent dosages, reference values, or guideline \
+recommendations.
+
+4. """ + _QUALITY_RULES
+
+_RULES_LAW = _RULES_HEADER + """
+1. APPLIED LEGAL PROBLEMS
+   * Frame 5-mark and 10-mark questions as problem questions on a stated set of \
+facts: the student must identify the issue, state the applicable principle, \
+apply it to the facts, and reach a reasoned conclusion.
+   * For 10-mark questions give a short fact situation involving competing \
+interests, then ask the student to advise a party or evaluate the legal position.
+
+2. JUSTICE AND SOCIAL CONTEXT
+   * Where the subject matter allows, embed access to justice, the rights of \
+vulnerable parties, or the public interest within the fact situation.
+   * Do NOT name any framework or accreditation term.
+
+3. STATUTORY ACCURACY
+   * Refer to statutes, sections, and decided cases ONLY where the syllabus \
+content provided names them. Never invent section numbers, case names, or \
+citations.
+
+4. """ + _QUALITY_RULES
+
+_RULES_ACADEMIC = _RULES_HEADER + """
+1. APPLIED AND ANALYTICAL PROBLEMS
+   * Frame 5-mark and 10-mark questions to require analysis, interpretation, \
+comparison, derivation, or evaluation rather than reproduction of notes.
+   * Where the subject is quantitative or experimental, the 5-mark and 10-mark \
+questions MUST require computation, derivation, or interpretation of data, with \
+workings shown.
+   * For 10-mark questions provide a brief context - a data set, a passage, an \
+experimental result, or a situation - then ask the student to analyse, \
+interpret, or evaluate.
+
+2. SOCIETAL AND ETHICAL CONTEXT
+   * Where the subject matter allows, embed environmental, social, ethical, or \
+policy dimensions as part of the question context.
+   * Do NOT name any framework or accreditation term.
+
+3. FACTUAL ACCURACY
+   * Confine all factual detail, data, and references to what the syllabus \
+content provided supports. Never invent figures, sources, or citations.
+
+4. """ + _QUALITY_RULES
+
+_DISCIPLINE_RULES = {
+    "engineering": _RULES_ENGINEERING,
+    "commerce":    _RULES_COMMERCE,
+    "computing":   _RULES_COMPUTING,
+    "health":      _RULES_HEALTH,
+    "law":         _RULES_LAW,
+    "academic":    _RULES_ACADEMIC,
+}
+
+# college_type -> (rules family, examiner phrase, laboratory course phrase)
+_DISCIPLINE_BY_TYPE = {
+    "engineering":  ("engineering", "accredited engineering programs",
+                     "an accredited engineering laboratory course"),
+    "architecture": ("engineering", "accredited architecture and planning programs",
+                     "an architecture studio and laboratory course"),
+    "commerce":     ("commerce", "university commerce programmes (B.Com)",
+                     "a commerce practical and computer laboratory course"),
+    "bba":          ("commerce", "university business administration programmes (BBA)",
+                     "a business administration practical course"),
+    "management":   ("commerce", "university management programmes (BBA and MBA)",
+                     "a management practical and analytics laboratory course"),
+    "bca":          ("computing", "university computer application programmes (BCA)",
+                     "a computer application laboratory course"),
+    "medical":      ("health", "medical programmes recognised by the NMC",
+                     "a medical laboratory and clinical skills course"),
+    "dental":       ("health", "dental programmes recognised by the DCI",
+                     "a dental clinical and laboratory course"),
+    "nursing":      ("health", "nursing programmes recognised by the INC",
+                     "a nursing practical and clinical course"),
+    "pharmacy":     ("health", "pharmacy programmes recognised by the PCI",
+                     "a pharmacy laboratory course"),
+    "law":          ("law", "law programmes recognised by the BCI",
+                     "a clinical legal education and moot court course"),
+    "science_arts": ("academic", "university science and arts degree programmes",
+                     "a university science laboratory course"),
+    "science":      ("academic", "university science degree programmes",
+                     "a university science laboratory course"),
+    "arts":         ("academic", "university arts degree programmes",
+                     "a university practical course"),
+    "agriculture":  ("academic", "agriculture and allied sciences programmes",
+                     "an agricultural field and laboratory course"),
+    # A science degree read as a computing programme - see
+    # resolve_discipline_type below.
+    "science_computing": ("computing",
+                          "university science degree programmes in computing and data science",
+                          "a computing and data science laboratory course"),
+}
+
+# Science branches that are examined like computing programmes. A B.Sc. in Data
+# Science sets questions on Python, SQL, model evaluation and pipelines; the
+# general science rules would ask for derivations and experimental write-ups
+# instead, which is the wrong paper for the subject.
+_COMPUTING_SCIENCE_BRANCHES = {
+    "bsc_mds",    # B.Sc. Data Science
+    "bsc_ai",     # B.Sc. AI & Data Science
+    "bsc_mpcs",   # B.Sc. Maths, Physics, Computer Science
+    "bsc_mscs",   # B.Sc. Maths, Statistics, Computer Science
+    "bsc_mecs",   # B.Sc. Maths, Electronics, Computer Science
+    "bsc_mcs",    # B.Sc. Maths, Computer Science, Statistics
+    "bsc_mcg",    # B.Sc. Multimedia & Graphics
+}
+
+
+def resolve_discipline_type(college_type=None, branch=None):
+    """Map a (college_type, branch) pair onto a discipline_profile key.
+
+    Only science_arts carries branches specific enough to change the family;
+    every other type maps to itself, so existing callers are unaffected.
+    """
+    ct = (college_type or "engineering").strip().lower()
+    if ct in ("science_arts", "science") and \
+            (branch or "").strip().lower() in _COMPUTING_SCIENCE_BRANCHES:
+        return "science_computing"
+    return ct
+
+
+def discipline_profile(college_type=None):
+    """Return the prompt fragments for a college type.
+
+    Falls back to the engineering profile so the CLI and any caller that does
+    not supply a college type behaves exactly as before.
+    """
+    family, programs, lab_context = _DISCIPLINE_BY_TYPE.get(
+        (college_type or "engineering").strip().lower(),
+        _DISCIPLINE_BY_TYPE["engineering"],
+    )
+    return {
+        "programs":    programs,
+        "lab_context": lab_context,
+        "rules":       _DISCIPLINE_RULES[family],
+    }
 
 _MARK_LEGEND = """\
 Question length expectations:
@@ -434,7 +651,7 @@ part of the question itself, never an answer.\
 
 # --- Prompt: unit WITH mapped COs (questions carry [CON] tags) ---
 _SYSTEM_QBANK_WITH_CO = """\
-You are a senior examiner for accredited engineering programs, specialising in \
+You are a senior examiner for {programs}, specialising in \
 Outcome-Based Education (OBE) assessment design.
 
 IMPORTANT: The Course Outcomes listed below are authoritative and correct. \
@@ -452,7 +669,7 @@ Distribute questions across all COs — every CO must appear at least once.
 At the END of each question line append the CO tag: [CO1], [CO2], etc.
 Use only the CO numbers listed above.
 
-""" + _MARK_LEGEND + "\n\n" + _CEP_SDG_RULES + """
+""" + _MARK_LEGEND + "\n\n{rules}" + """
 
 Output format — follow exactly, with NO preamble, explanation, or commentary:
 
@@ -475,13 +692,13 @@ Number questions sequentially (Q1, Q2, Q3 ...).\
 
 # --- Prompt: unit WITHOUT mapped COs (questions have no CO tags) ---
 _SYSTEM_QBANK_NO_CO = """\
-You are a senior examiner for accredited engineering programs.
+You are a senior examiner for {programs}.
 
 Generate a question bank for the given unit based on the syllabus content provided.
 Produce exactly {n2} questions worth 2 marks, {n5} worth 5 marks, \
 and {n10} worth 10 marks ({total} total).
 
-""" + _MARK_LEGEND + "\n\n" + _CEP_SDG_RULES + """
+""" + _MARK_LEGEND + "\n\n{rules}" + """
 
 Output format — follow exactly, with NO preamble, explanation, or commentary:
 
@@ -501,7 +718,7 @@ Number questions sequentially (Q1, Q2, Q3 ...).\
 
 # --- Assignment prompt templates ---
 _SYSTEM_ASSIGNMENT_WITH_CO = """\
-You are a senior examiner designing assignment tasks for accredited engineering programs.
+You are a senior examiner designing assignment tasks for {programs}.
 
 IMPORTANT: The Course Outcomes listed below are authoritative and correct. \
 Do NOT question, validate, or comment on them. Generate assignments immediately.
@@ -515,7 +732,7 @@ task requiring 2–4 hours of student effort.
 Distribute assignments across all COs — every CO must appear at least once.
 Append the CO tag [CO1], [CO2] etc. immediately after the A<n>. title line.
 
-""" + _CEP_SDG_RULES + """
+""" + "{rules}" + """
 
 Output format — follow exactly, no preamble or commentary:
 
@@ -535,12 +752,12 @@ Start directly with [Assignment]. No introduction or explanation.\
 """
 
 _SYSTEM_ASSIGNMENT_NO_CO = """\
-You are a senior examiner designing assignment tasks for accredited engineering programs.
+You are a senior examiner designing assignment tasks for {programs}.
 
 Generate exactly {n_assign} assignment task(s) based on the unit syllabus content. \
 Each must be a substantial, open-ended task requiring 2–4 hours of student effort.
 
-""" + _CEP_SDG_RULES + """
+""" + "{rules}" + """
 
 Output format — follow exactly, no preamble or commentary:
 
@@ -558,7 +775,7 @@ Start directly with [Assignment]. No introduction or explanation.\
 
 # --- Quiz prompt templates ---
 _SYSTEM_QUIZ_WITH_CO = """\
-You are a senior examiner designing quiz questions for accredited engineering programs.
+You are a senior examiner designing quiz questions for {programs}.
 
 IMPORTANT: The Course Outcomes listed below are authoritative. Generate quiz questions immediately.
 
@@ -594,7 +811,7 @@ Start directly with [Quiz]. Number questions sequentially (Q1, Q2, Q3 ...).\
 """
 
 _SYSTEM_QUIZ_NO_CO = """\
-You are a senior examiner designing quiz questions for accredited engineering programs.
+You are a senior examiner designing quiz questions for {programs}.
 
 Generate exactly {n_quiz} quiz questions based on the unit syllabus content — a balanced mix of:
   - Multiple Choice (MCQ): question stem + exactly 4 options labelled (a)–(d)
@@ -622,8 +839,8 @@ Start directly with [Quiz]. Number questions sequentially (Q1, Q2, Q3 ...).\
 
 # --- Lab experiment prompt templates ---
 _SYSTEM_LAB_WITH_CO = """\
-You are a senior laboratory instructor designing experiment write-ups for an accredited \
-engineering laboratory course.
+You are a senior laboratory instructor designing experiment write-ups for \
+{lab_context}.
 
 IMPORTANT: The Course Outcomes listed below are authoritative and correct. \
 Do NOT question, validate, or comment on them. Generate experiments immediately.
@@ -683,8 +900,8 @@ Start directly with [Experiments]. Number experiments Exp 1, Exp 2, ... sequenti
 """
 
 _SYSTEM_LAB_NO_CO = """\
-You are a senior laboratory instructor designing experiment write-ups for an accredited \
-engineering laboratory course.
+You are a senior laboratory instructor designing experiment write-ups for \
+{lab_context}.
 
 Generate {n_exp} laboratory experiment(s) for the given unit based on the syllabus content.
 
@@ -733,13 +950,14 @@ Start directly with [Experiments]. Number experiments Exp 1, Exp 2, ... sequenti
 
 def generate_questions_for_unit(client, unit_label, unit_title, cos,
                                  course_code, course_title, course_syllabus,
-                                 n2=4, n5=4, n10=4):
+                                 n2=4, n5=4, n10=4, college_type=None):
     """Stream question generation for one unit.
 
     Uses CO-aware prompt when COs are mapped; falls back to content-only
     prompt when no COs are available for the unit.
     """
     total    = n2 + n5 + n10
+    prof     = discipline_profile(college_type)
     full_unit = f"{unit_label}: {unit_title}" if unit_title else unit_label
 
     if cos:
@@ -750,10 +968,11 @@ def generate_questions_for_unit(client, unit_label, unit_title, cos,
         )
         system = _SYSTEM_QBANK_WITH_CO.format(
             num_cos=len(cos), co_list=co_list,
-            n2=n2, n5=n5, n10=n10, total=total,
+            n2=n2, n5=n5, n10=n10, total=total, **prof,
         )
     else:
-        system = _SYSTEM_QBANK_NO_CO.format(n2=n2, n5=n5, n10=n10, total=total)
+        system = _SYSTEM_QBANK_NO_CO.format(
+            n2=n2, n5=n5, n10=n10, total=total, **prof)
 
     unit_excerpt = _extract_unit_text(unit_label, course_syllabus)
 
@@ -797,8 +1016,9 @@ def _extract_unit_text(unit_label, course_syllabus):
 
 def generate_assignments_for_unit(client, unit_label, unit_title, cos,
                                    course_code, course_title, course_syllabus,
-                                   n_assign=2):
+                                   n_assign=2, college_type=None):
     """Stream assignment task generation for one unit."""
+    prof = discipline_profile(college_type)
     full_unit = f"{unit_label}: {unit_title}" if unit_title else unit_label
     if cos:
         co_list = "\n".join(
@@ -807,10 +1027,10 @@ def generate_assignments_for_unit(client, unit_label, unit_title, cos,
             for co in cos
         )
         system = _SYSTEM_ASSIGNMENT_WITH_CO.format(
-            num_cos=len(cos), co_list=co_list, n_assign=n_assign,
+            num_cos=len(cos), co_list=co_list, n_assign=n_assign, **prof,
         )
     else:
-        system = _SYSTEM_ASSIGNMENT_NO_CO.format(n_assign=n_assign)
+        system = _SYSTEM_ASSIGNMENT_NO_CO.format(n_assign=n_assign, **prof)
 
     unit_excerpt = _extract_unit_text(unit_label, course_syllabus)
     user_msg = (
@@ -836,8 +1056,9 @@ def generate_assignments_for_unit(client, unit_label, unit_title, cos,
 
 def generate_quiz_for_unit(client, unit_label, unit_title, cos,
                             course_code, course_title, course_syllabus,
-                            n_quiz=5):
+                            n_quiz=5, college_type=None):
     """Stream quiz question generation for one unit."""
+    prof = discipline_profile(college_type)
     full_unit = f"{unit_label}: {unit_title}" if unit_title else unit_label
     if cos:
         co_list = "\n".join(
@@ -846,10 +1067,10 @@ def generate_quiz_for_unit(client, unit_label, unit_title, cos,
             for co in cos
         )
         system = _SYSTEM_QUIZ_WITH_CO.format(
-            num_cos=len(cos), co_list=co_list, n_quiz=n_quiz,
+            num_cos=len(cos), co_list=co_list, n_quiz=n_quiz, **prof,
         )
     else:
-        system = _SYSTEM_QUIZ_NO_CO.format(n_quiz=n_quiz)
+        system = _SYSTEM_QUIZ_NO_CO.format(n_quiz=n_quiz, **prof)
 
     unit_excerpt = _extract_unit_text(unit_label, course_syllabus)
     user_msg = (
@@ -875,8 +1096,9 @@ def generate_quiz_for_unit(client, unit_label, unit_title, cos,
 
 def generate_lab_experiments_for_unit(client, unit_label, unit_title, cos,
                                        course_code, course_title, course_syllabus,
-                                       n_exp=3):
+                                       n_exp=3, college_type=None):
     """Stream lab experiment generation for one unit."""
+    prof = discipline_profile(college_type)
     full_unit = f"{unit_label}: {unit_title}" if unit_title else unit_label
     if cos:
         co_list = "\n".join(
@@ -885,10 +1107,10 @@ def generate_lab_experiments_for_unit(client, unit_label, unit_title, cos,
             for co in cos
         )
         system = _SYSTEM_LAB_WITH_CO.format(
-            num_cos=len(cos), co_list=co_list, n_exp=n_exp,
+            num_cos=len(cos), co_list=co_list, n_exp=n_exp, **prof,
         )
     else:
-        system = _SYSTEM_LAB_NO_CO.format(n_exp=n_exp)
+        system = _SYSTEM_LAB_NO_CO.format(n_exp=n_exp, **prof)
 
     unit_excerpt = _extract_unit_text(unit_label, course_syllabus)
     user_msg = (
@@ -1547,6 +1769,15 @@ def save_docx(blocks, output_path, co_tally=None, lab_tally=None):
 
 
 _UNICODE_SUBS = str.maketrans({
+    # Commerce / legal symbols that are not latin-1 representable.
+    '₹': 'Rs.',  # rupee sign
+    '€': 'EUR',  # euro sign
+    '™': '(TM)',
+    '≈': '~',    # almost equal
+    '≠': '!=',   # not equal
+    '−': '-',    # minus sign
+    '′': "'",    # prime
+    '″': '"',    # double prime
     '—': '--',   # em dash
     '–': '-',    # en dash
     '‘': "'",    # left single quote
