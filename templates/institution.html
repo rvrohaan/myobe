@@ -124,6 +124,27 @@
     .btn-mini.danger:hover { border-color:#ef4444; color:#fca5a5; }
     .row-actions { display:flex; gap:6px; justify-content:flex-end; flex-wrap:wrap; }
 
+    /* -- Invite -- */
+    .invite-row { display:flex; gap:12px; align-items:center; flex-wrap:wrap; }
+    .inv-input {
+      padding:10px 12px; background:rgba(255,255,255,.07);
+      border:1.5px solid rgba(255,255,255,.12); border-radius:9px;
+      font-size:.88rem; color:#fff; outline:none;
+      transition:border-color .15s, box-shadow .15s;
+    }
+    .inv-input:focus { border-color:rgba(99,102,241,.6); box-shadow:0 0 0 3px rgba(99,102,241,.15); }
+    .inv-input::placeholder { color:rgba(255,255,255,.3); }
+    #invite-name  { flex:1 1 180px; min-width:150px; }
+    #invite-email { flex:2 1 260px; min-width:220px; }
+    .invite-divider {
+      display:flex; align-items:center; gap:12px;
+      margin:22px 0 18px; font-size:.75rem; font-weight:600;
+      text-transform:uppercase; letter-spacing:.06em; color:rgba(255,255,255,.3);
+    }
+    .invite-divider::before, .invite-divider::after {
+      content:''; flex:1; height:1px; background:rgba(255,255,255,.1);
+    }
+
     /* -- Upload -- */
     .roster-row { display:flex; gap:12px; align-items:center; flex-wrap:wrap; }
     .roster-row input[type=file] {
@@ -175,6 +196,11 @@
     html.light-theme .btn-mini { border-color: rgba(30,41,59,.25); color: rgba(30,41,59,.7); }
     html.light-theme .btn-mini:hover { border-color:#2563eb; color:#1e293b; }
     html.light-theme .roster-row input[type=file] { background: rgba(255,255,255,.7); border-color: rgba(37,99,235,.25); color: rgba(30,41,59,.6); }
+    html.light-theme .inv-input { background: rgba(255,255,255,.85); border-color: rgba(37,99,235,.2); color:#1e293b; }
+    html.light-theme .inv-input:focus { border-color:#2563eb; box-shadow:0 0 0 3px rgba(37,99,235,.12); }
+    html.light-theme .inv-input::placeholder { color: rgba(30,41,59,.4); }
+    html.light-theme .invite-divider { color: rgba(30,41,59,.4); }
+    html.light-theme .invite-divider::before, html.light-theme .invite-divider::after { background: rgba(30,41,59,.12); }
     html.light-theme .hint { color: rgba(30,41,59,.45); }
     html.light-theme .empty-note { color: rgba(30,41,59,.4); }
     html.light-theme .warn-banner { background: rgba(202,138,4,.1); border-color: rgba(202,138,4,.25); color:#713f12; }
@@ -227,12 +253,21 @@
     <p class="hint">Every generation by any member draws from this shared pool. Refills are arranged with MyOBE.</p>
   </div>
 
-  <!-- Roster upload -->
+  <!-- Invite faculty -->
   <div class="settings-card">
-    <h2>Invite Faculty (Roster Upload)</h2>
+    <h2>Invite Faculty</h2>
     <p style="font-size:.85rem;color:var(--muted);margin-bottom:16px;">
-      Upload a CSV of professors. Each one gets an email with a one-time link to create their account under your plan.
+      Each professor gets an email with a one-time link to create their own account under your plan.
     </p>
+    <form id="invite-form" class="invite-row">
+      <input class="inv-input" id="invite-name" type="text" placeholder="Name (optional)" autocomplete="off">
+      <input class="inv-input" id="invite-email" type="email" placeholder="professor@college.edu" required autocomplete="off">
+      <button class="btn-save" type="submit" id="invite-btn">Send Invite</button>
+    </form>
+    <div id="invite-result"></div>
+
+    <div class="invite-divider">or invite several at once</div>
+
     <form id="roster-form" class="roster-row">
       <input type="file" id="roster-file" name="roster" accept=".csv,text/csv" required>
       <button class="btn-save" type="submit" id="roster-btn">Upload &amp; Send Invites</button>
@@ -274,7 +309,7 @@
     </table>
     </div>
     {% else %}
-    <p class="empty-note">No invites yet. Upload a roster above to invite your faculty.</p>
+    <p class="empty-note">No invites yet. Invite your faculty using the form above.</p>
     {% endif %}
   </div>
 
@@ -323,6 +358,36 @@
     anchor.appendChild(div);
     setTimeout(() => { div.remove(); }, 6000);
   }
+
+  document.getElementById('invite-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const nameEl  = document.getElementById('invite-name');
+    const emailEl = document.getElementById('invite-email');
+    const btn     = document.getElementById('invite-btn');
+    const result  = document.getElementById('invite-result');
+    result.innerHTML = '';
+    const email = emailEl.value.trim();
+    if (!email) return;
+    btn.disabled = true; btn.textContent = 'Sending...';
+    try {
+      const r = await fetch('/institution/invite', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: email, name: nameEl.value.trim() })
+      });
+      const d = await r.json();
+      if (!r.ok) {
+        showMsg(result, false, d.error || 'Could not send the invite.');
+      } else {
+        showMsg(result, true, (d.resent ? 'New invite sent to ' : 'Invite sent to ') + d.email + '.');
+        nameEl.value = ''; emailEl.value = '';
+        setTimeout(() => location.reload(), 2000);
+      }
+    } catch (_) {
+      showMsg(result, false, 'Network error. Try again.');
+    }
+    btn.disabled = false; btn.textContent = 'Send Invite';
+  });
 
   document.getElementById('roster-form').addEventListener('submit', async (e) => {
     e.preventDefault();

@@ -392,30 +392,6 @@
     <p style="font-size:.85rem;color:var(--muted);margin-bottom:16px;">
       Selects the Programme Outcomes (POs) framework used across all modules.
     </p>
-    {% if is_inst_member %}
-    <div class="info-row">
-      <span class="info-label">Type</span>
-      <span>{{ college_type_meta[college_type].label if college_type in college_type_meta else college_type }}</span>
-    </div>
-    <p style="font-size:.82rem;color:var(--muted);margin-top:12px;">
-      Set by your institution and cannot be changed.
-    </p>
-    {% if college_type == 'science_arts' %}
-    <div id="branch-wrap" style="margin-top:16px;">
-      <label class="field-label" for="branch-select">Branch / Programme</label>
-      <p style="font-size:.8rem;color:var(--muted);margin:4px 0 8px;">
-        Selects the specific Science or Arts degree programme and its Programme Outcomes (POs).
-      </p>
-      <select id="branch-select" class="dark-input" onchange="setBranch(this.value)">
-        <option value="">-- Select a branch --</option>
-        {% for code, lbl, stream in science_arts_branches %}
-        <option value="{{ code }}"{% if branch == code %} selected{% endif %}>{{ lbl }}</option>
-        {% endfor %}
-      </select>
-    </div>
-    {% endif %}
-    <div id="ct-msg"></div>
-    {% else %}
     <div class="college-grid">
       {% set types = [
         ('engineering', 'Engineering', ''),
@@ -455,7 +431,6 @@
     </div>
 
     <div id="ct-msg"></div>
-    {% endif %}
   </div>
 
   <!-- ── Email ── -->

@@ -15,7 +15,7 @@ import resend
 from functools import wraps
 from html import escape
 
-from flask import Flask, render_template, request, jsonify, Response, session, redirect, url_for, flash, make_response, after_this_request, stream_with_context
+from flask import Flask, render_template, request, jsonify, Response, session, redirect, url_for, flash, make_response, after_this_request, stream_with_context, abort
 from werkzeug.security import check_password_hash, generate_password_hash
 from dotenv import load_dotenv
 
@@ -566,6 +566,64 @@ def _inst_members(inst_id: str, users: dict) -> dict:
     """Users belonging to an institution (membership lives on user records)."""
     return {u: d for u, d in users.items()
             if isinstance(d, dict) and d.get("institution") == inst_id}
+
+
+_INVITE_REFUSALS = {
+    "invalid email":
+        "That does not look like a valid email address.",
+    "already a member":
+        "{email} is already a member of your institution.",
+    "an individual account with this email already exists":
+        "An individual MyOBE account already uses {email}. "
+        "Ask them to contact MyOBE so it can be moved onto your plan.",
+}
+
+
+def _invite_refusal(email: str, inst_id: str, users: dict,
+                    member_emails=None, all_emails=None):
+    """Short reason this address cannot be invited, or None if it can.
+
+    Shared by the single-invite and roster paths so both apply the same rules.
+    Callers looping over many rows pass precomputed sets; a single invite lets
+    them default.
+    """
+    if not email or "@" not in email or "." not in email.split("@")[-1]:
+        return "invalid email"
+    if member_emails is None:
+        member_emails = {d.get("email", "").lower()
+                         for d in _inst_members(inst_id, users).values()}
+    if all_emails is None:
+        all_emails = {d.get("email", "").lower()
+                      for d in users.values()
+                      if isinstance(d, dict) and d.get("email")}
+    if email in member_emails:
+        return "already a member"
+    if email in all_emails:
+        return "an individual account with this email already exists"
+    return None
+
+
+def _make_invite(invites: dict, inst_id: str, email: str, name: str,
+                 role: str = "member") -> str:
+    """Add a pending 7-day invite to `invites` and return its token."""
+    token = secrets.token_urlsafe(32)
+    invites[token] = {"institution": inst_id, "email": email, "name": name,
+                      "role": role, "created": int(time.time()),
+                      "expires": time.time() + 7 * 86400,
+                      "status": "pending", "accepted_username": None}
+    return token
+
+
+def _revoke_pending_for(invites: dict, inst_id: str, email: str) -> bool:
+    """Revoke this institution's pending invites for `email`. True if any."""
+    found = False
+    for inv in invites.values():
+        if (inv.get("institution") == inst_id
+                and inv.get("email", "").lower() == email
+                and _invite_status(inv) == "pending"):
+            inv["status"] = "revoked"
+            found = True
+    return found
 
 
 def _user_institution(username: str, users: dict):
@@ -4132,6 +4190,35 @@ def institution_dashboard():
                            low_pool=inst.get("pool_tokens", 0) < 20)
 
 
+@app.route("/institution/invite", methods=["POST"])
+@inst_admin_required
+def institution_invite():
+    """Invite one professor by email, without going through a CSV."""
+    data  = request.get_json() or {}
+    email = (data.get("email") or "").strip().lower()
+    name  = (data.get("name")  or "").strip()[:80]
+
+    inst_id, inst, users = _my_institution()
+    reason = _invite_refusal(email, inst_id, users)
+    if reason:
+        msg = _INVITE_REFUSALS.get(reason, reason)
+        return jsonify({"error": msg.format(email=email)}), 400
+
+    invites = _load_invites()
+    # Supersede any pending invite for the same address so the newest link is
+    # the only one that works, exactly as a roster re-upload does.
+    resent = _revoke_pending_for(invites, inst_id, email)
+    token = _make_invite(invites, inst_id, email, name)
+    _save_invites(invites)
+
+    join_url = url_for("join", token=token, _external=True)
+    threading.Thread(target=_send_invite_email,
+                     args=(email, name, inst.get("name", inst_id), join_url),
+                     daemon=True).start()
+    return jsonify({"ok": True, "email": email, "resent": resent,
+                    "join_url": join_url})
+
+
 @app.route("/institution/roster", methods=["POST"])
 @inst_admin_required
 def institution_roster():
@@ -4170,31 +4257,25 @@ def institution_roster():
         name  = next((c for c in cells if "@" not in c), "")
         if email is None and i == 0 and any("email" in c.lower() for c in cells):
             continue  # header row
-        if not email or "." not in email.split("@")[-1]:
+        if not email:
             skipped.append({"email": " ".join(cells)[:60], "reason": "invalid email"})
             continue
         if email in seen:
             skipped.append({"email": email, "reason": "duplicate row"})
             continue
         seen.add(email)
-        if email in member_emails:
-            skipped.append({"email": email, "reason": "already a member"})
+        reason = _invite_refusal(email, inst_id, users,
+                                 member_emails=member_emails, all_emails=all_emails)
+        if reason:
+            skipped.append({"email": email, "reason": reason})
             continue
-        if email in all_emails:
-            skipped.append({"email": email,
-                            "reason": "an individual account with this email already exists"})
-            continue
-        token = secrets.token_urlsafe(32)
-        entry = {"institution": inst_id, "email": email, "name": name,
-                 "created": int(time.time()), "expires": time.time() + 7 * 86400,
-                 "status": "pending", "accepted_username": None}
-        old = pending_by_email.pop(email, None)
-        if old:
-            invites[old]["status"] = "revoked"
+        prev = pending_by_email.pop(email, None)
+        if prev:
+            invites[prev]["status"] = "revoked"
             resent.append(email)
         else:
             invited.append(email)
-        invites[token] = entry
+        token = _make_invite(invites, inst_id, email, name)
         to_send.append((email, name, url_for("join", token=token, _external=True)))
     _save_invites(invites)
 
@@ -4597,6 +4678,16 @@ def settings():
 @app.route("/topup", methods=["POST"])
 @login_required
 def topup():
+    """Credit a package's tokens WITHOUT payment.
+
+    Pre-Cashfree development route, kept only as an offline way to gift tokens
+    (demos, support, refunds). No template calls it; the real purchase path is
+    /create_order -> Cashfree -> /verify_payment. It is disabled unless
+    ALLOW_FREE_TOPUP=1 is set on the server, because any self-registered user
+    could otherwise POST here repeatedly for unlimited free tokens.
+    """
+    if os.environ.get("ALLOW_FREE_TOPUP", "").strip() != "1":
+        abort(404)
     inst_id, _inst = _user_institution(session["username"], load_users())
     if inst_id:
         return jsonify({"error": "Your institution plan covers token usage. "
@@ -4666,11 +4757,10 @@ def set_college_type():
 
     users = load_users()
     username = session["username"]
-    inst_id, _inst = _user_institution(username, users)
-    if inst_id and college_type != users[username].get("college_type"):
-        # Institute members inherit the institution's college type; only a
-        # branch change (science_arts) is allowed.
-        return jsonify({"error": "Your college type is set by your institution."}), 403
+    # Institute members may change their own college type: the institution's
+    # default_college_type only seeds a new member's account, and the pool pays
+    # for the tokens either way, so there is no reason to pin a professor to one
+    # framework when their college runs several programmes.
     users[username]["college_type"] = college_type
     users[username]["branch"]       = branch
     _save_users(users)
